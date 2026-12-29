@@ -34,6 +34,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
+            Island::Scripts => (438.0, 594.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
                 (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
@@ -68,6 +69,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::Scripts => super::online::draw(ui, a),
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -541,6 +543,7 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    if *w == What::Widget(Island::Scripts) { return super::online::body(ui); }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         let now = utc(st);

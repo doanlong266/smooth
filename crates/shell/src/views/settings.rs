@@ -185,14 +185,14 @@ impl List<'_, '_, '_> {
         }
         Some(r)
     }
-    /// What to say about an island on the screen the settings are on: nothing, or that it has no room there.
+    /// A space warning takes precedence over the keyboard shortcut.
     fn room(&mut self, i: Island) -> &'static str {
         let ui = &self.ui;
         self.warn = self.lost.get_or_insert_with(|| crate::layout::no_room(ui.st, ui.p.shared(), ui.ctx)).contains(&i);
         if self.warn {
             tr("Not enough room on this screen")
         } else {
-            ""
+            island_shortcut(i).unwrap_or("")
         }
     }
     fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
@@ -274,6 +274,13 @@ pub fn date_name(st: &State, d: DateShows) -> String {
         st.bar_date(d)
     }
 }
+pub fn island_shortcut(i: Island) -> Option<&'static str> {
+    match i {
+        Island::ShowDesktop => Some("Win + D"),
+        Island::LockScreen => Some("Win + L"),
+        _ => None,
+    }
+}
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -289,6 +296,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::LockScreen => tr("Lock computer"),
+        Island::Scripts => tr("Custom widgets"),
     }
 }
 
@@ -338,11 +347,17 @@ fn look(l: &mut List) {
     let cfg = &st.cfg;
     l.section(tr("Glass"));
     l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
-    l.pick(
-        tr("Background"),
-        tr("Live blurs what is behind; wallpaper costs less"),
-        picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
-    );
+    let live = smooth_platform::util::win11();
+    let glass = cfg.look.glass.supported(live);
+    if live {
+        l.pick(
+            tr("Background"),
+            tr("Live blurs what is behind; wallpaper costs less"),
+            picks!(glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
+        );
+    } else {
+        l.pick(tr("Background"), "", picks!(glass, look.glass; tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid));
+    }
     if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
         let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
         l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
@@ -444,6 +459,29 @@ fn bar(l: &mut List) {
 fn islands(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("Custom widgets"));
+    l.button(tr("Rhai widget"), tr("Import the same file name to update a widget"), tr("Add from file…"), Act::AddWidget);
+    for script in &cfg.bar.scripts {
+        let preview = if script.enabled { st.widget_text(script).unwrap_or_else(|e| e) } else { tr("Off").into() };
+        let remove = tr("Remove");
+        let width = l.ui.p.measure(remove, 13.0, 600) + 32.0;
+        if let Some(mut r) = l.row(&script.name, &preview, width + 68.0) {
+            let name = script.name.clone();
+            let delete = Act::Set(Rc::new(move |c| c.bar.scripts.retain(|s| s.name != name)));
+            let button = r.cut_right(width).center(width, 32.0);
+            l.ui.button(button, None, remove, Kind::Normal, delete).detail = script.name.clone();
+            let name = script.name.clone();
+            let toggle = Act::Set(Rc::new(move |c| {
+                if let Some(s) = c.bar.scripts.iter_mut().find(|s| s.name == name) {
+                    s.enabled ^= true;
+                    if s.enabled {
+                        c.bar.show_scripts();
+                    }
+                }
+            }));
+            l.ui.toggle(r, 14.0, ROW_RADIUS, script.enabled, &script.name, toggle);
+        }
+    }
     if let Some(key) = only(l) {
         if !has_bar(l, &key) {
             return;
@@ -482,6 +520,7 @@ fn islands(l: &mut List) {
             .collect();
         match i {
             Island::Tray if cfg.bar.tray_pins.is_empty() => {}
+            Island::Scripts if !cfg.bar.scripts.iter().any(|s| s.enabled) => {}
             _ => {
                 let sub = l.room(i);
                 l.pick(island_name(i), sub, &places)
@@ -582,6 +621,9 @@ fn home(l: &mut List) {
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+    if cfg.home.calendar {
+        l.toggle(tr("Whole month"), "", cfg.home.whole_month, |c| c.home.whole_month ^= true);
+    }
     l.section(tr("Music"));
     l.toggle(tr("Show new songs in the pill"), tr("For a moment, also while it shows something else"), cfg.home.new_songs, |c| c.home.new_songs ^= true);
     l.section(tr("Focus"));
@@ -602,7 +644,8 @@ fn quick(l: &mut List) {
         }
     }
     l.section(tr("Sliders"));
-    l.toggle(tr("Show percentages"), "", st.cfg.quick.percent, |c| c.quick.percent ^= true);
+    l.toggle(tr("Volume"), tr("Show percentages"), st.cfg.quick.volume_percent, |c| c.quick.volume_percent ^= true);
+    l.toggle(tr("Brightness"), tr("Show percentages"), st.cfg.quick.percent, |c| c.quick.percent ^= true);
     l.toggle(tr("One brightness slider for all screens"), "", st.cfg.quick.all_screens, |c| c.quick.all_screens ^= true);
     l.toggle(tr("Sound after changing the volume"), "", st.cfg.quick.chime, |c| c.quick.chime ^= true);
 }

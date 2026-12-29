@@ -3,6 +3,7 @@ pub mod bar;
 pub mod clips;
 pub mod home;
 pub mod menu;
+pub mod online;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -49,6 +50,7 @@ pub mod topic {
     pub const KEYBOARD: u32 = 1 << 28;
     /// Another second on the clock of the bar.
     pub const SECOND: u32 = 1 << 29;
+    pub const ONLINE: u32 = 1 << 30;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -84,10 +86,12 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS | KEYBOARD,
         What::Island(I::Status) => CLOCK | SECOND | NET | SOUND | POWER | WEATHER | PRIVACY | KEYBOARD,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
+        What::Island(I::ShowDesktop | I::LockScreen) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory) => MEMORY,
         What::Island(I::Cpu) => CPU,
+        What::Island(I::Scripts) => STATS | CLOCK | POWER | ONLINE,
+        What::Widget(I::Scripts) => ONLINE | EDIT | VIEW | CLOCK,
         What::Island(I::Disk) => DISKS,
         What::Island(I::Network) => TRAFFIC,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -110,6 +114,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(Menu::Keyboard) => VIEW | KEYBOARD,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
+        What::Settings(Page::Islands) => VIEW | EDIT | ICONS | UPDATE | STATS | CLOCK | POWER | ONLINE,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
 }
@@ -155,6 +160,7 @@ pub fn key(st: &State, w: &What) -> Key {
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Widget(I::Scripts) => ("scripts".into(), format!("{}:{}", st.online.active, st.draft(Field::Lookup))),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
@@ -261,7 +267,7 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
-        st.month = true;
+        st.month = false;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);

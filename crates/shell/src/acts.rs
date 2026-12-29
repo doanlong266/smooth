@@ -52,6 +52,11 @@ impl App {
         self.switched += 1;
         let _ = self.to.net.send(c);
     }
+    pub fn lock_screen(&mut self) {
+        if let Err(e) = util::session::lock() {
+            self.say(tr("Lock computer"), &e.message());
+        }
+    }
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
@@ -325,7 +330,7 @@ impl App {
                 self.close(false);
                 self.save_now();
                 match s {
-                    Session::Lock => util::session::lock(),
+                    Session::Lock => self.lock_screen(),
                     Session::Sleep => util::session::sleep(),
                     Session::Hibernate => util::session::hibernate(),
                     Session::SignOut => util::session::sign_out(),
@@ -523,6 +528,20 @@ impl App {
                 self.close(false);
                 jobs::load_settings(&self.link);
             }
+            Act::OnlineItem(item, remove) => self.choose_online(item, remove),
+            Act::RefreshOnline => self.request_refresh(),
+            Act::NextOnline | Act::ClearLookup => {
+                self.clear_lookup();
+                let b = &mut self.st.online;
+                if matches!(a, Act::NextOnline) && !b.feeds.is_empty() {
+                    b.active = (b.active + 1) % b.feeds.len();
+                }
+                self.dirty |= topic::ONLINE | topic::EDIT;
+            }
+            Act::AddWidget => {
+                self.close(false);
+                jobs::add_widget(&self.link);
+            }
             Act::Claude(to) => {
                 let done = if to == Claude::Code { crate::install::claude_setup() } else { crate::install::claude_undo() };
                 match &done {
@@ -690,6 +709,11 @@ impl App {
             a.dirty |= topic::EDIT;
         };
         match f {
+            Field::Lookup => {
+                if let Some(item) = self.st.online.results.as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v.first()).cloned() {
+                    self.choose_online(item, false);
+                }
+            }
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();

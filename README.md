@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
 <h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
+<p align="center">A shell for Windows 10 and 11 with a floating bar of glass islands and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
@@ -36,6 +36,10 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - player with seeking, timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+
+The home panel opens with the whole month visible. Click the month name to switch between
+the month and a single week until you close the panel. To start with a week instead, turn
+off *Settings → Home panel → Whole month*. The arrows move one month or one week at a time.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
@@ -106,6 +110,10 @@ and *Islands* chooses one of them: whether it has a bar, when that hides, and wh
 Turn on *Settings → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back. Drag it along the bar to move it.
 
+For a separate lock button, go to *Settings → Islands → Lock computer* and choose *Right*.
+The padlock sits beside *Show desktop* when both are on the right. One click locks Windows
+like <kbd>Win</kbd>+<kbd>L</kbd>. The button is off by default.
+
 If an open window is missing from the bar and Alt+Tab, look under *Settings → Bar → Always show*. Apps that ask to be left out are listed
 there, and so are overlays that let clicks through. Switch one on to see its windows.
 
@@ -147,7 +155,93 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11, on x64 or ARM64. So far it has run on one build of Windows, 26300.
+This fork also targets **Windows 10 22H2 (build 19045, x64)**. Use the executable built from this source for Windows 10.
+The release link above and the in-app updater point to the upstream Windows 11 builds (x64 or ARM64).
+On Windows 10, run `smooth.exe --try` first. Under *Settings → Appearance*, choose *Wallpaper* for a blurred
+desktop background or *Solid* for a plain colour. Imported *Live* settings use *Wallpaper* on Windows 10.
+While the picture loads or when it is unavailable, the bar uses a solid background.
+
+## Custom widgets
+
+Open *Settings → Islands → Custom widgets → Add from file…* and pick one of the
+[example scripts](examples/widgets). Each UTF-8 `.rhai` file returns the text of one widget.
+For example, this widget changes when the processor gets busy.
+
+```rhai
+if cpu >= 85 {
+    "Busy · " + str(cpu) + "%"
+} else {
+    "CPU " + str(cpu) + "%"
+}
+```
+
+The bar groups the enabled widgets together. Click the group to manage them or open an active online widget. You can move
+the group like other islands. Smooth copies the code into the settings, including when you
+export them. Import a file with the same name to replace the saved copy. Removing it from
+Smooth leaves the original file alone.
+
+The restricted Rhai runtime provides integer variables `cpu` and `ram` (percent used),
+`battery` (percent, or −1 without a battery), `down` and `up` (KiB/s), local `hour`
+and `minute`, and the Boolean `charging`. Use `str(n)` for decimal text or `pad(n)` for at
+least two digits. Scripts can use arithmetic, local variables and conditions. They have no
+file, command or network bindings. Loops, imports and user-defined functions are disabled.
+Keep each file within 4096 bytes and 512 operations, returning an integer or a single line
+of up to 48 characters. Up to six widgets can be saved. A long label may be shortened on
+the bar. Point at the group to read the full labels.
+
+To preview a file with sample data without changing your settings, run
+`smooth.exe --render settings-islands preview.png vi widget=examples/widgets/Clock.rhai`.
+
+### Optional online widgets
+
+An [online example](examples/online/CafeF.rhai) is available separately. To use it, import the
+file from *Custom widgets* and review the HTTPS hosts in the prompt. Approval is stored locally
+for that file name and exact code. On a new PC, reimport the original file to grant access.
+Disabling or removing the widget stops polling. The saved list travels with exported settings.
+
+Click the widget to search by name or identifier. Selecting a result saves it and moves it
+to the top of the list. Smooth polls the first item only. The panel shows the source time,
+marks readings older than 15 minutes and keeps the last reading on connection errors.
+Use the gear to manage widgets.
+
+The initial `/*smooth-online … */` block contains TOML. Smooth fetches the declared JSON
+documents and images in background workers. The `{query}` placeholder receives the encoded
+search term and `{id}` receives the selected identifier in lowercase. Search fields use JSON
+pointers relative to each result. Value fields use pointers into an array of source documents
+in declaration order. The timestamp accepts Unix seconds, milliseconds and `/Date(ms)/`.
+Rhai receives the strings `symbol`, `value`, `change` and `percent` for the bar.
+
+The optional `hours = [9, 16]` setting allows requests from 09:00 up to, but excluding,
+16:00 each day in the widget's fixed UTC offset. It applies to quotes, manual refresh,
+search, logos and previews. Without `hours`, the widget can run all day. Outside the window,
+Smooth keeps the current reading in memory and pauses requests until the next window.
+Each refresh starts on an `interval` of 1 to 3600 seconds. Slow requests skip missed
+cycles and failures delay retries for at least 30 seconds. The data source sets the
+actual frequency of price changes. Reimport updated files under the original name to
+replace the saved code and keep the list.
+
+For split weekday sessions, replace `hours` with a `[calendar]` table at the end
+of the manifest. Each entry in `periods` contains a start and end in integer HHMM
+form, followed by the default label and one label per venue in `markets`.
+The end time is exclusive. All network requests pause between periods, at
+weekends and on the local dates listed in `holidays`. The clock follows `offset`.
+The market ID comes from the JSON pointers `quote_market` or `search_market`.
+An unknown market uses the default label. The calendar is local and needs
+updated dates for new holidays or special trading days.
+
+The optional example uses the [HOSE schedule](https://staticfile.hsx.vn/Uploads/UploadDocuments/2453338/HTGD_Quy%20dinh%20can%20biet%20khi%20GDCK%20tren%20HOSE_T2.2026.pdf),
+[HNX and UPCoM sessions](https://ny.hnx.vn/vi-vn/hoi-dap.html) and [HNX after-hours rules](https://hnx.vn/vi-vn/chi-tiet-tin-60003104-0.html).
+The included holiday lists cover [2026](https://staticfile.hsx.vn/Uploads/UploadDocuments/2428610/20251209%20-%20HOSE%20-%20Notice%20of%20trading%20holiday%20schedule%20for%202026%20-%20PV.pdf)
+and [2027](https://hnx.vn/vi-vn/chi-tiet-lich-nghi-gd-60024060.html?_page=1).
+
+To colour price values, use an optional `price_fields` array in the same order as
+`fields`. A `"price"` entry compares its value to the reference and both limits.
+`"ceiling"` and `"floor"` declare the limit fields and also control the colour of
+the current price at those limits. Use `"plain"` or omit trailing entries to
+keep non-price values neutral. Hover over a warning on the bar to read its cause.
+
+The renderer contacts the specified hosts only with the explicit `online` flag, for example
+`smooth.exe --render widget-scripts preview.png vi widget=examples/online/CafeF.rhai online query=ba`.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place

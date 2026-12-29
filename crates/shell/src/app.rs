@@ -85,6 +85,8 @@ pub enum Tick {
     Apps,
     Files,
     Towns,
+    Online,
+    Lookup,
     Rescan,
     /// Switch night light, once the clicks have stopped.
     Night,
@@ -485,6 +487,7 @@ impl App {
         a.refresh_apps();
         os::wallpaper::watch(a.link.post(|()| Msg::DesktopChanged));
         a.wallpaper();
+        a.load_online();
         a.power();
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
@@ -662,7 +665,7 @@ impl App {
             Some(What::Widget(i)) => Some(*i),
             _ => None,
         };
-        let measured = |i: Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
+        let measured = |i: Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network | Island::Scripts);
         if let Some(ms) = measure_every(self.shows(measured), widget.is_some_and(measured), self.game, self.looks) {
             if !self.waiting(Tick::Stats) {
                 self.after(Tick::Stats, ms);
@@ -718,6 +721,7 @@ impl App {
                 let was_day = self.st.now.div_euclid(86_400);
                 self.st.now = util::local_now();
                 self.dirty |= topic::CLOCK | topic::AGENDA;
+                self.check_online_hours();
                 if self.st.now.div_euclid(86_400) != was_day {
                     self.dirty |= topic::GITHUB;
                     if !self.st.cfg.feeds.github.is_empty() {
@@ -842,6 +846,8 @@ impl App {
                     jobs::files(&self.link, q);
                 }
             }
+            Tick::Online => self.refresh_online(),
+            Tick::Lookup => self.lookup(),
             Tick::Towns => {
                 let q = self.st.draft(Field::Town).trim().to_string();
                 if q.chars().count() >= 2 {
@@ -1568,6 +1574,18 @@ impl App {
                 self.set(|c| *c = Config { general: smooth_core::config::General { welcomed: c.general.welcomed, ..new.general.clone() }, ..*new });
                 self.say(tr("The settings are loaded"), "");
             }
+            Msg::Online(e) => self.online_event(e),
+            Msg::Widget(result) => {
+                match result.and_then(|script| self.st.with_widget(script)) {
+                    Ok((bar, text)) => {
+                        let same = self.st.cfg.bar == bar;
+                        self.set(move |c| c.bar = bar);
+                        if same { self.load_online(); self.dirty |= topic::ONLINE; }
+                        self.say(tr("Widget added"), &text);
+                    }
+                    Err(e) => self.say(tr("Could not add widget"), &e),
+                }
+            }
             Msg::Picked(p) => self.picked(p),
         }
     }
@@ -1606,18 +1624,16 @@ impl App {
         }
         self.tray_pictures();
     }
-    /// Without transparency in Windows there is nothing to blur.
-    fn solid(&self) -> bool {
-        !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid
-    }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
+        self.st.cfg.look.glass.supported(util::win11()) == Glass::Wallpaper
     }
     pub fn restyle(&mut self) {
-        let solid = self.solid();
+        let solid = !self.st.look.transparency || self.st.cfg.look.glass == Glass::Solid;
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
+            // While the wallpaper is loading (or unavailable), never fall through to live blur on Windows 10.
+            let solid = solid || (use_wall && wall.is_none());
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
         self.dirty = topic::ALL;
@@ -2189,8 +2205,9 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
-                self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                self.st.day = self.st.today();
+                self.st.month = self.st.cfg.home.whole_month;
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -2215,6 +2232,7 @@ impl App {
             }
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Scripts) => self.clear_lookup(),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
@@ -2246,6 +2264,7 @@ impl App {
         match p.what {
             What::Switcher => self.clear_switch(),
             What::Start => self.theirs.closed(),
+            What::Widget(Island::Scripts) => self.clear_lookup(),
             _ => {}
         }
         self.commit_field();
@@ -2666,6 +2685,12 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.bar.scripts != now.bar.scripts || was.bar.zone(Island::Scripts) != now.bar.zone(Island::Scripts) {
+            self.load_online();
+        }
+        if was.home.whole_month != now.home.whole_month {
+            self.st.month = now.home.whole_month;
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);

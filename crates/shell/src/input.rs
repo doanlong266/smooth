@@ -882,6 +882,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Widget(Island::Scripts) if self.st.online.current().is_some_and(|f| !f.paused) => Some(Field::Lookup),
             What::Settings(_) => Some(Field::Find),
             _ => None,
         }
@@ -1013,6 +1014,7 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
+            Field::Lookup => self.lookup_changed(),
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
@@ -1038,7 +1040,7 @@ impl App {
             VK_ESCAPE if menu => return self.leave_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Lookup) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);
@@ -1310,9 +1312,6 @@ impl App {
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
-                if self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
-                    self.st.month = false;
-                }
                 if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
                     self.set_field(None);
                     self.st.tab = Tab::Notes;
@@ -1320,6 +1319,10 @@ impl App {
                 } else {
                     self.st.tab = Tab::Notes;
                     toggle(self, What::Home, false);
+                }
+                // Only this opening should make room for notifications on a short screen.
+                if self.panel() == Some(&What::Home) && self.screen(self.here()).is_some_and(|s| crate::views::crowded_out(&self.st, s.ctx)) {
+                    self.st.month = false;
                 }
             }
             Key::Tray => {
@@ -1368,7 +1371,7 @@ impl App {
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
         let program = match k {
-            VK_L => return util::session::lock(),
+            VK_L => return self.lock_screen(),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
             VK_S if shift => "ms-screenclip:".into(),
             VK_G => "ms-gamebar:".into(),

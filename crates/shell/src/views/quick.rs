@@ -376,9 +376,6 @@ fn small_tiles(ui: &mut Ui, mut a: Rect) {
 
 /// What a slider is set to, at its end. The filled part may reach into the text, which changes its colour there.
 fn level(ui: &mut Ui, r: Rect, v: f32, text: &str) {
-    if !ui.st.cfg.quick.percent {
-        return;
-    }
     let (mut rest, c) = (r, ui.c);
     let full = rest.cut_left(r.h + (r.w - r.h) * v.clamp(0.0, 1.0));
     for (part, ink) in [(full, c.on_accent), (rest, c.text)] {
@@ -402,7 +399,9 @@ fn main(ui: &mut Ui, mut a: Rect) {
     if let Some(s) = brightness(st, ui.ctx) {
         let r = a.cut_top(38.0);
         ui.slider(r, s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
-        level(ui, r, s.level, &percent(s.level));
+        if st.cfg.quick.percent {
+            level(ui, r, s.level, &percent(s.level));
+        }
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
@@ -410,7 +409,11 @@ fn main(ui: &mut Ui, mut a: Rect) {
     volume.cut_right(6.0);
     let loud = if st.sound.muted { 0.0 } else { st.sound.volume };
     ui.slider(volume, loud, Some(volume_glyph(st)), tr("Volume"), Slide::Volume).alt = Act::Open(What::Quick(Quick::Sound));
-    level(ui, volume, loud, &if st.sound.muted { tr("Muted").to_string() } else { percent(loud) });
+    if st.cfg.quick.volume_percent {
+        let value = percent(st.sound.volume);
+        let text = if st.sound.muted { format!("{} · {value}", tr("Muted")) } else { value };
+        level(ui, volume, loud, &text);
+    }
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
@@ -454,7 +457,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(battery_glyph(b), foot.cut_left(24.0), 18.0, battery_color(b, &c, c.text));
         foot.cut_left(6.0);
         let left = b.minutes.map(|m| format!(" · {}", smooth_core::i18n::span(m as i64 * 60))).unwrap_or_default();
-        let text = smooth_core::i18n::percent(b.percent) + &left;
+        let text = smooth_core::i18n::percent(b.percent) + left.as_str();
         let w = ui.p.measure(&text, 12.5, 400) + 2.0;
         ui.text(&text, foot.cut_left(w), 12.5, 400, c.dim);
         foot.cut_left(14.0);

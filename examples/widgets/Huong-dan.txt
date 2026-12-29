@@ -1,0 +1,38 @@
+TIỆN ÍCH TÙY CHỈNH CHO SMOOTH
+
+1. Mở Smooth, vào Cài đặt → Tiện ích → Tiện ích tùy chỉnh → Thêm từ tệp…
+   Nếu giao diện bằng tiếng Anh, chọn Settings → Islands → Custom widgets → Add from file…
+2. Chọn Clock.rhai để thử đồng hồ hoặc CPU-RAM.rhai để xem mức sử dụng máy.
+3. Bấm nhóm tiện ích trên thanh để bật, tắt hoặc xóa từng mục. Bạn có thể
+   kéo cả nhóm hoặc chọn vị trí trong phần Trên thanh. Nếu thiếu chỗ,
+   hãy tắt bớt các tiện ích khác.
+
+TỰ VIẾT TIỆN ÍCH
+
+Mở Notepad và chép ba dòng sau vào một tệp mới.
+
+let total = down + up;
+let label = if total > 1024 { "Nhanh " } else { "Mạng " };
+label + str(total) + " KiB/s"
+
+Chọn Save As, đặt tên Mang.rhai, chọn All files và mã hóa UTF-8 để tránh
+đuôi .txt. Sau đó nhập Mang.rhai bằng nút Thêm từ tệp.
+
+DỮ LIỆU CÓ THỂ DÙNG
+
+cpu, ram       Phần trăm CPU và RAM đang dùng, từ 0 đến 100
+down, up       Tốc độ tải xuống và tải lên, tính bằng KiB/s
+battery        Phần trăm pin, hoặc -1 nếu không có thông tin pin
+charging       true khi đang sạc, false trong các trường hợp khác
+hour, minute   Giờ và phút trên máy theo đồng hồ 24 giờ
+str(n)         Đổi số nguyên thành chữ số
+pad(n)         Thêm số 0 phía trước nếu cần, ví dụ pad(7) cho ra "07"
+
+Smooth lưu bản sao mã trong cấu hình. Khi sửa, nhập lại tệp cùng tên.
+Khi muốn thêm một tiện ích khác, lưu thành tên khác rồi nhập. Xóa tiện
+ích khỏi Smooth vẫn giữ nguyên tệp gốc. Mã cũng đi kèm khi xuất cấu hình.
+
+Mỗi tiện ích trả về một dòng chữ tối đa 48 ký tự hoặc một số nguyên.
+Tối đa 6 tiện ích, mỗi tệp tối đa 4096 byte và 512 phép xử lý. Chỉ dùng
+mã Rhai giới hạn. Không hỗ trợ vòng lặp, tự định nghĩa hàm, đọc tệp,
+gọi mạng hay chạy lệnh hệ thống. Nên đọc mã trước khi nhập.

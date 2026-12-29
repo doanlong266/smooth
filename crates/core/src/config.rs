@@ -79,6 +79,17 @@ choice!(
     DateShows { Day, Windows, Full, Off }
 );
 choice!(Glass { Live, Wallpaper, Solid });
+
+impl Glass {
+    /// Keep the stored preference intact when a configuration moves between PCs.
+    pub fn supported(self, live: bool) -> Self {
+        match self {
+            Self::Live if !live => Self::Wallpaper,
+            other => other,
+        }
+    }
+}
+
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -122,6 +133,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    LockScreen,
+    Scripts,
 }
 
 impl Island {
@@ -139,6 +152,8 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::LockScreen,
+        Island::Scripts,
     ];
     /// The pill, the apps and the clock are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -316,6 +331,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<crate::widgets::Script>,
 }
 
 /// Where a screen differs from the others. What is not said here follows the settings for all of them.
@@ -392,7 +409,7 @@ impl Bar {
         Self::ZONES.into_iter().find(|z| self.row(*z).contains(&i))
     }
     /// Show an island in that row, or take it off the bar. A new one joins on the side of the middle, so that
-    /// whatever is in the corner stays there. Only the button for the desktop belongs into the corner itself.
+    /// the desktop stays in the corner and the lock can sit immediately beside it.
     pub fn put(&mut self, i: Island, to: Option<Zone>) {
         if self.zone(i) == to {
             return;
@@ -402,7 +419,13 @@ impl Bar {
         }
         let Some(z) = to else { return };
         let row = self.row_mut(z);
-        row.insert(if z == Zone::Right && i != Island::ShowDesktop { 0 } else { row.len() }, i);
+        let at = match (z, i) {
+            (Zone::Right, Island::LockScreen) => row.iter().position(|x| *x == Island::ShowDesktop).unwrap_or(row.len()),
+            (Zone::Right, Island::ShowDesktop) => row.len(),
+            (Zone::Right, _) => 0,
+            _ => row.len(),
+        };
+        row.insert(at, i);
     }
     /// Move an island into a row, behind another one there, or to its beginning.
     pub fn move_to(&mut self, i: Island, to: Zone, after: Option<Island>) {
@@ -415,7 +438,7 @@ impl Bar {
     }
     /// Which of the ready-made layouts this is, in whatever order the islands are.
     pub fn layout(&self) -> Option<Layout> {
-        if self.left.is_empty() && self.right.iter().all(|i| *i == Island::ShowDesktop) {
+        if self.left.is_empty() && self.right.iter().all(|i| matches!(i, Island::LockScreen | Island::ShowDesktop)) {
             return Some(Layout::Middle);
         }
         let at = [Island::Apps, Island::Pill, Island::Status].map(|i| self.zone(i));
@@ -428,15 +451,16 @@ impl Bar {
         }
         use Island::*;
         let is = |i: &Island| self.zone(*i).is_some();
-        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | ShowDesktop));
+        let widgets = || self.islands().filter(|i| !i.fixed() && !matches!(i, Tray | LockScreen | ShowDesktop));
         let status = [Tray, Status].into_iter().filter(is);
+        let corner = [LockScreen, ShowDesktop].into_iter().filter(|i| is(i) || (*i == ShowDesktop && to == Layout::Windows));
         (self.left, self.order, self.right) = match to {
             Layout::Middle => {
                 // As at the beginning: the limits come after the apps, all the others before the clock.
                 let row = widgets().filter(|i| *i != Ai).chain(status).chain([Pill, Apps]).chain(widgets().filter(|i| *i == Ai));
-                (vec![], row.collect(), [ShowDesktop].into_iter().filter(is).collect())
+                (vec![], row.collect(), corner.collect())
             }
-            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain([ShowDesktop]).collect()),
+            Layout::Windows => (vec![Apps], vec![Pill], widgets().chain(status).chain(corner).collect()),
         };
     }
     /// The islands of the beginning in their places. What was pinned to the bar stays pinned.
@@ -465,6 +489,7 @@ impl Bar {
         }
     }
     fn repair(&mut self) {
+        self.repair_scripts();
         let mut seen = std::collections::HashSet::new();
         // Who puts an island at one end by hand need not take it out of the middle.
         for z in [Zone::Left, Zone::Right, Zone::Middle] {
@@ -536,8 +561,10 @@ pub struct QuickCfg {
     /// Those that are shown, in their order.
     #[serde(deserialize_with = "known")]
     pub tiles: Vec<Tile>,
-    /// Write on the sliders how far they are.
+    /// Show the brightness percentage.
     pub percent: bool,
+    /// The volume readout is independent of the brightness slider.
+    pub volume_percent: bool,
     /// The brightness slider sets every screen, and not only the one it is on.
     pub all_screens: bool,
     /// Play the sound of Windows when the volume slider is let go.
@@ -573,6 +600,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Initial calendar view each time the home panel opens.
+    pub whole_month: bool,
     pub focus_minutes: i64,
 }
 
@@ -710,13 +739,14 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            scripts: vec![],
         }
     }
 }
 impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
-        Self { tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility], percent: false, all_screens: false, chime: false }
+        Self { tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility], percent: false, volume_percent: true, all_screens: false, chime: false }
     }
 }
 impl Default for Status {
@@ -726,7 +756,7 @@ impl Default for Status {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, new_songs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, new_songs: false, timer: true, stash: true, todo: true, notifications: true, calendar: true, whole_month: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -883,6 +913,25 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn volume_percentage_is_independent_of_brightness() {
+        let mut c = Config::parse("[quick]\npercent = false");
+        assert!(c.quick.volume_percent && !c.quick.percent);
+        c.quick.volume_percent = false;
+        c.quick.percent = true;
+        assert_eq!(Config::parse(&c.text().unwrap()).quick, c.quick);
+    }
+    #[test]
+    fn glass_follows_the_available_blur_without_rewriting_the_preference() {
+        let c = Config::parse("[look]\nglass = 'live'");
+        assert_eq!(c.look.glass.supported(false), Glass::Wallpaper);
+        assert_eq!(c.look.glass.supported(true), Glass::Live);
+        for glass in [Glass::Wallpaper, Glass::Solid] {
+            assert_eq!(glass.supported(false), glass);
+            assert_eq!(glass.supported(true), glass);
+        }
+    }
+
+    #[test]
     fn tiles_from_another_version_do_not_take_the_others_along() {
         use Tile::*;
         let c = Config::parse("[quick]\ntiles = [\"sound\", \"teleport\", \"night-light\", 7, \"sound\"]");
@@ -1018,6 +1067,34 @@ mod tests {
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
         assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+    }
+    #[test]
+    fn older_home_settings_open_the_full_month() {
+        let mut c = Config::parse("[home]\ncalendar = true\ntimer = false");
+        assert!(c.home.whole_month && !c.home.timer);
+        c.home.whole_month = false;
+        assert!(!Config::parse(&c.text().unwrap()).home.whole_month);
+    }
+    #[test]
+    fn lock_and_desktop_are_independent_corner_buttons() {
+        use Island::*;
+        let mut c = Config::default();
+        assert_eq!(c.bar.zone(LockScreen), None);
+        c.bar.put(ShowDesktop, Some(Zone::Right));
+        c.bar.put(LockScreen, Some(Zone::Right));
+        assert_eq!(c.bar.right, [LockScreen, ShowDesktop]);
+        assert_eq!(c.bar.layout(), Some(Layout::Middle));
+        c.bar.arrange(Layout::Windows);
+        assert!(c.bar.right.ends_with(&[Status, LockScreen, ShowDesktop]));
+        c.bar.arrange(Layout::Middle);
+        assert_eq!(c.bar.right, [LockScreen, ShowDesktop]);
+        assert_eq!(Config::parse(&c.text().unwrap()), c);
+        c.bar.put(LockScreen, Some(Zone::Left));
+        assert_eq!(c.bar.right, [ShowDesktop]);
+        c.bar.put(LockScreen, None);
+        assert_eq!(c.bar.zone(LockScreen), None);
+        c.bar.arrange(Layout::Windows);
+        assert_eq!(c.bar.zone(LockScreen), None);
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {

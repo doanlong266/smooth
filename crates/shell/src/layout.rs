@@ -48,7 +48,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first. What only is to be
         // clicked goes after all that is to be read.
-        let rank = |i: Island| (!matches!(i, Island::Tray | Island::ShowDesktop), from_pill(i));
+        let rank = |i: Island| (!matches!(i, Island::Tray | Island::ShowDesktop | Island::LockScreen), from_pill(i));
         let Some(out) = items.iter().map(|i| i.kind).filter(|i| !i.fixed()).max_by_key(|i| rank(*i)) else { break };
         items.retain(|i| i.kind != out);
     }

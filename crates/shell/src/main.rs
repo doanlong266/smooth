@@ -8,6 +8,7 @@ mod icons;
 mod input;
 mod install;
 mod jobs;
+mod online;
 mod layout;
 mod overlay;
 mod pick;

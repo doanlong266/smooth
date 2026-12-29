@@ -100,6 +100,8 @@ pub enum Msg {
     Kept(Result<(), String>),
     /// Settings from such a file; `None` if there are none in it.
     Loaded(Option<Box<Config>>),
+    Widget(Result<smooth_core::widgets::Script, String>),
+    Online(crate::online::Event),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }
@@ -624,6 +626,19 @@ pub fn choose_icon(link: &Link, id: String) {
     thread("icon", move || {
         if let Some(p) = crate::pick::picture() {
             link.send(Msg::ChosenIcon(id, p));
+        }
+    });
+}
+
+pub fn add_widget(link: &Link) {
+    let link = link.clone();
+    thread("widget", move || {
+        if let Some(p) = crate::pick::widget() {
+            let result = smooth_core::widgets::Script::read(Path::new(&p))
+                .and_then(|s| crate::online::approve(&s).map(|ok| ok.then_some(s)));
+            if let Some(r) = result.transpose() {
+                link.send(Msg::Widget(r));
+            }
         }
     });
 }

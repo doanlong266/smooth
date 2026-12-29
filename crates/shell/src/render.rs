@@ -52,9 +52,20 @@ pub fn run(args: &[String]) -> Result<()> {
                 None => eprintln!("no such setting: {change}"),
             }
         }
+        // Preview a file against sample data without writing to the user's settings.
+        for path in args.iter().filter_map(|a| a.strip_prefix("widget=")) {
+            let (bar, _) = smooth_core::widgets::Script::read(std::path::Path::new(path))
+                .and_then(|script| st.with_widget(script))
+                .map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_INVALIDARG, e))?;
+            st.cfg.bar = bar;
+        }
+        if has("online") {
+            crate::online::preview(&mut st, val("query")).map_err(|e| windows::core::Error::new(windows::Win32::Foundation::E_FAIL, e))?;
+        }
         if !st.cfg.status.names_keyboard(&[1, 2]) {
             st.keyboard = Default::default();
         }
+        st.month = st.cfg.home.whole_month;
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));

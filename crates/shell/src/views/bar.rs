@@ -86,9 +86,8 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         s.tip = match i {
             // A number alone says neither which limit it is nor whether that much is used or left.
-            Island::Ai => Some(s.detail.clone()).filter(|d| !d.is_empty()),
-            Island::ShowDesktop => Some(s.label.clone()),
-            _ => None,
+            Island::Ai | Island::Scripts => Some(s.detail.clone()).filter(|d| !d.is_empty()),
+            _ => super::settings::island_shortcut(i).map(|keys| format!("{} ({keys})", s.label)),
         };
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
@@ -115,6 +114,13 @@ fn detail(st: &State, i: Island) -> String {
             all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Scripts => st.cfg.bar.scripts.iter().filter(|s| s.enabled).map(|s| {
+            let text = format!("{}: {}", s.name, st.widget_text(s).unwrap_or_else(|e| e));
+            match st.online.find(&s.name).and_then(super::online::notice) {
+                Some(reason) => format!("{text} · {reason}"),
+                None => text,
+            }
+        }).collect::<Vec<_>>().join(" · "),
         _ => String::new(),
     }
 }
@@ -151,8 +157,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
+        Island::Scripts if st.online.current().is_some() => w("Custom widgets"),
+        Island::Scripts => Some((tr("Custom widgets").into(), Act::Open(What::Settings(Page::Islands)))),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::LockScreen => Some((super::settings::island_name(i).into(), Act::Session(Session::Lock))),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -344,6 +353,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::LockScreen => return f.add(H, |ui, r| ui.p.icon(g::LOCK, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -454,6 +464,43 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::Scripts => {
+            if st.online.feeds.is_empty() { f.icon(g::CODE, 14.0, c.accent); }
+            let n = st.cfg.bar.scripts.iter().filter(|s| s.enabled).count().max(1);
+            for (index, s) in st.cfg.bar.scripts.iter().filter(|s| s.enabled).enumerate() {
+                f.gap(8.0);
+                if index > 0 {
+                    f.add(1.0, |ui, r| ui.p.fill(r.inset(0.0, 12.0), 0.5, c.track));
+                    f.gap(8.0);
+                }
+                let value = st.widget_text(s);
+                let mut color = if value.is_err() { c.warn } else { c.text };
+                let mut text = value.unwrap_or_else(|_| format!("! {}", s.name));
+                if let Some(feed) = st.online.find(&s.name) {
+                    if let Some(item) = feed.saved.first() {
+                        f.add(22.0, |ui, r| super::online::logo(ui, feed, item, r.center(22.0, 22.0)));
+                        f.gap(7.0);
+                        color = super::online::ink(feed, &c);
+                        if feed.paused {
+                            if feed.data.is_none() { text = item.key.clone(); }
+                            if feed.spec.calendar.is_none() { text = format!("Ⅱ  {text}"); }
+                            color = c.dim;
+                        } else if feed.stale() {
+                            f.text("!", 13.0, 700, c.warn);
+                            f.gap(4.0);
+                        }
+                        if let Some(badge) = super::online::badge(feed) { text.push_str(&format!(" · {badge}")); }
+                    } else {
+                        text = feed.spec.title.clone();
+                    }
+                } else if s.online() {
+                    color = c.warn;
+                    text = format!("! {}", s.name);
+                }
+                let w = (f.wide(&text, 13.0, 600).ceil() + 2.0).min(300.0 / n as f32);
+                f.add(w, |ui, r| ui.text(&text, r, 13.0, 600, color));
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
@@ -589,10 +636,12 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
-/// Where the icon of an app goes, and the top of its dot. Icons grow away from the edge of the screen, so the dot is on
-/// the side of the edge.
+const MARK_HEIGHT: f32 = 3.4;
+const MARK_INSET: f32 = 0.6;
+
+/// Dots and active lines share a baseline. Icons grow away from the screen edge.
 fn places(r: Rect, icon: f32, edge: Edge) -> (Rect, f32) {
-    let (up, dot) = if edge == Edge::Top { (-1.0, r.y + 2.6) } else { (1.0, r.bottom() - 6.0) };
+    let (up, dot) = if edge == Edge::Top { (-1.0, r.y + MARK_INSET) } else { (1.0, r.bottom() - MARK_INSET - MARK_HEIGHT) };
     (rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - up, icon, icon), dot)
 }
 
@@ -641,7 +690,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, dot, w, MARK_HEIGHT), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -924,10 +973,13 @@ mod tests {
         smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None }
     }
     #[test]
-    fn show_desktop_is_a_button_without_a_panel() {
+    fn desktop_and_lock_have_distinct_actions_without_a_panel() {
         use super::*;
         let st = State::new(Default::default(), plain());
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
+        assert!(matches!(whole(&st, Island::LockScreen), Some((_, Act::Session(Session::Lock)))));
+        assert_eq!(super::super::settings::island_shortcut(Island::ShowDesktop), Some("Win + D"));
+        assert_eq!(super::super::settings::island_shortcut(Island::LockScreen), Some("Win + L"));
     }
 
     #[test]
@@ -956,13 +1008,15 @@ mod tests {
     fn a_magnified_icon_leaves_its_dot_free() {
         use super::*;
         use smooth_core::config::Bar;
-        let slot = rect(0.0, 0.0, SLOT, PILL_H);
-        for size in [Bar::ICON_SIZE_MIN, 26.0, Bar::ICON_SIZE_MAX] {
+        let slot = rect(0.0, 0.0, SLOT, H);
+        for size in [Bar::ICON_SIZE_MIN, 26.0, 30.0, Bar::ICON_SIZE_MAX] {
             let big = size * crate::surface::GROWTH;
             let (icon, dot) = places(slot, size, Edge::Bottom);
-            assert!(icon.bottom() <= dot && icon.bottom() - big < icon.y);
+            assert!(icon.bottom() + 1.0 <= dot && icon.bottom() - big < icon.y);
+            assert!(dot + MARK_HEIGHT < slot.bottom());
             let (icon, dot) = places(slot, size, Edge::Top);
-            assert!(dot + 3.4 <= icon.y && icon.y + big > icon.bottom());
+            assert!(dot > slot.y);
+            assert!(dot + MARK_HEIGHT + 1.0 <= icon.y && icon.y + big > icon.bottom());
         }
     }
 

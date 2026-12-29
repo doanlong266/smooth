@@ -511,7 +511,7 @@ mod tests {
     fn a_long_past_leaves_room_for_today() {
         let event = |day: &str| format!("BEGIN:VEVENT\nSUMMARY:{day}\nDTSTART:{day}T100000\nEND:VEVENT\n");
         let today = Date::new(2026, 12, 24);
-        let of = |many: &str| events(&(event(many).repeat(ENTRIES) + &event("20261224")), today, today.add(1), &|u| u).len();
+        let of = |many: &str| events(&(event(many).repeat(ENTRIES) + event("20261224").as_str()), today, today.add(1), &|u| u).len();
         assert_eq!((of("20161224"), of("20270101")), (1, 0));
     }
     #[test]

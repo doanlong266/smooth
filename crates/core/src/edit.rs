@@ -85,7 +85,7 @@ impl TextBox {
         };
         let (a, b) = self.selection();
         let tail: String = self.text.chars().skip(b).collect();
-        self.before(a) + &p.text + &tail
+        self.before(a) + p.text.as_str() + tail.as_str()
     }
     /// Caret position inside `display_text()`, in characters.
     pub fn display_caret(&self) -> usize {
@@ -126,7 +126,7 @@ impl TextBox {
     }
     fn replace(&mut self, a: usize, b: usize, with: &str) {
         let tail: String = self.text.chars().skip(b).collect();
-        self.text = self.before(a) + with + &tail;
+        self.text = self.before(a) + with + tail.as_str();
         self.caret = a + with.chars().count();
         self.anchor = self.caret;
         self.preedit = None;

@@ -1,5 +1,6 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
+use smooth_core::online::Spec;
 use windows::core::*;
 use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
@@ -40,7 +41,19 @@ fn status(code: u32) -> HRESULT {
 }
 
 /// What is longer than `limit` bytes is an error: a part of it could be taken for the whole. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+pub fn fetch(url: &str, limit: usize, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    request(url, limit, None, so_far)
+}
+
+/// Only contact the host shown in the widget permission dialog.
+pub fn widget(spec: &Spec, url: &str, limit: usize) -> Result<Vec<u8>> {
+    if !spec.allows(crate::util::now()) {
+        return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+    }
+    request(url, limit, Some(spec), |_| {})
+}
+
+fn request(url: &str, limit: usize, widget: Option<&Spec>, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -63,6 +76,14 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         // No compression: with it, reading fails on some machines, and the documents are small.
         let c = Handle::new(WinHttpConnect(s.0, &host, u.nPort, 0))?;
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &path, None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if let Some(spec) = widget {
+            let flags = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&flags.to_ne_bytes()))?;
+            // A worker or a second request in the same refresh can cross the closing time.
+            if !spec.allows(crate::util::now()) {
+                return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+            }
+        }
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut())?;
         let (mut code, mut n) = (0u32, 4u32);

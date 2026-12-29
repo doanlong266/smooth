@@ -122,6 +122,7 @@ pub enum Field {
     Timer,
     WifiPassword,
     Town,
+    Lookup,
     Github,
     Calendar,
     /// A file or address with limits.
@@ -272,6 +273,11 @@ pub enum Act {
     /// Write the settings into a file of the user's choice, or take them from one.
     KeepSettings,
     LoadSettings,
+    AddWidget,
+    OnlineItem(smooth_core::online::Item, bool),
+    RefreshOnline,
+    NextOnline,
+    ClearLookup,
     Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
@@ -443,6 +449,8 @@ pub struct State {
     pub keyboard_until: Option<Instant>,
 
     pub stats: os::stats::Stats,
+    scripts: smooth_core::widgets::Runtime,
+    pub online: crate::online::Book,
     pub cpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
@@ -555,6 +563,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            month: cfg.home.whole_month,
             cfg,
             look,
             accent,
@@ -592,6 +601,8 @@ impl State {
             keyboard: Default::default(),
             keyboard_until: None,
             stats: Default::default(),
+            scripts: Default::default(),
+            online: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
@@ -621,7 +632,6 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
-            month: false,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -656,6 +666,27 @@ impl State {
             Clock::H24 => true,
             Clock::H12 => false,
         }
+    }
+    /// Stage the change so a bad replacement leaves the current widget intact.
+    pub fn with_widget(&self, script: smooth_core::widgets::Script) -> Result<(smooth_core::config::Bar, String), String> {
+        let preview = self.widget_text(&script)?;
+        let mut bar = self.cfg.bar.clone();
+        bar.add_script(script)?;
+        Ok((bar, preview))
+    }
+    pub fn widget_text(&self, script: &smooth_core::widgets::Script) -> Result<String, String> {
+        let s = &self.stats;
+        let time = self.now.rem_euclid(86400) / 60;
+        self.scripts.with_reading(script, smooth_core::widgets::Inputs {
+            cpu: (s.cpu * 100.0).round() as i64,
+            ram: (100.0 * s.mem_used as f64 / s.mem_total.max(1) as f64).round() as i64,
+            battery: self.battery.map_or(-1, |b| b.percent as i64),
+            charging: self.battery.is_some_and(|b| b.charging),
+            down: (s.down / 1024.0).round() as i64,
+            up: (s.up / 1024.0).round() as i64,
+            hour: time / 60,
+            minute: time % 60,
+        }, self.online.find(&script.name).and_then(|f| f.data.as_ref()))
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
@@ -983,9 +1014,10 @@ mod tests {
     fn the_calendar_turns_by_what_it_shows() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.day = Date::new(2026, 1, 31);
-        assert_eq!(st.leaf(-1), Date::new(2026, 1, 24));
-        st.month = true;
+        assert!(st.month);
         assert_eq!([st.leaf(1), st.leaf(-2)], [Date::new(2026, 2, 28), Date::new(2025, 11, 30)]);
+        st.month = false;
+        assert_eq!(st.leaf(-1), Date::new(2026, 1, 24));
     }
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {

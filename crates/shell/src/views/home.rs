@@ -15,6 +15,10 @@ const LIST: f32 = 186.0;
 const LIST_MOST: f32 = 406.0;
 /// Shorter than this a list is of no use.
 const SHORT: f32 = 120.0;
+/// A full notification and the button below it.
+const COMPACT_LIST: f32 = 96.0;
+const WEEK: f32 = 40.0;
+const COMPACT_WEEK: f32 = 30.0;
 /// A row in the list of the day, and how many of them show at once.
 const EVENT: f32 = 40.0;
 const EVENTS: usize = 4;
@@ -44,6 +48,7 @@ struct Parts {
     /// How tall the list under the tabs is.
     list: Option<f32>,
     events: usize,
+    week_height: f32,
 }
 impl Parts {
     fn height(&self, st: &State, weeks: usize) -> f32 {
@@ -59,7 +64,7 @@ impl Parts {
             y += if tabs(st).len() > 1 { 36.0 + 10.0 } else { 0.0 } + list + 10.0;
         }
         if st.cfg.home.calendar {
-            y += 34.0 + 22.0 + weeks as f32 * 40.0 + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
+            y += 34.0 + 22.0 + weeks as f32 * self.week_height + 8.0 + self.events as f32 * EVENT + 8.0 + 40.0 + PAD - 4.0;
         }
         y
     }
@@ -68,23 +73,31 @@ impl Parts {
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let weeks = weeks(st);
+    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1, week_height: WEEK };
     if h.calendar && st.month {
-        // As for the longest month, so that nothing comes and goes from one to the next.
+        // Fit the actual month before taking away the tabs. Leave room for a complete notification.
+        if p.height(st, weeks) > room {
+            p.list = p.list.map(|_| COMPACT_LIST);
+        }
         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
         for leave in leaving {
-            if p.height(st, 6) > room {
-                leave(&mut p);
+            let available = room - p.height(st, weeks) + p.week_height * weeks as f32;
+            p.week_height = (available / weeks as f32).floor().clamp(COMPACT_WEEK, WEEK);
+            if p.height(st, weeks) <= room {
+                break;
             }
+            leave(&mut p);
         }
     }
-    let weeks = weeks(st);
     let more = ((room - p.height(st, weeks)) / EVENT).max(0.0) as usize;
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
-    let most = SHORT + room - p.height(st, weeks);
-    // A longer list leaves the bar free, and a little air above the panel.
-    let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
-    p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
+    if let Some(minimum) = p.list {
+        let most = minimum + room - p.height(st, weeks);
+        // A longer list leaves the bar free, and a little air above the panel.
+        let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
+        p.list = Some(most.min(LIST).max(roomy).max(minimum));
+    }
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
@@ -175,7 +188,7 @@ pub fn draw(ui: &mut Ui) {
         }
     }
     if st.cfg.home.calendar {
-        calendar(ui, a, parts.events);
+        calendar(ui, a, parts.events, parts.week_height);
     }
 }
 
@@ -406,11 +419,11 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect, events: usize) {
+fn calendar(ui: &mut Ui, mut a: Rect, events: usize, week_height: f32) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
-    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks(st) as f32 * 40.0));
+    ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks(st) as f32 * week_height));
     let mut head = a.cut_top(34.0);
     let step = |n: i64| Act::Day(st.leaf(n));
     ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
@@ -431,10 +444,10 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize) {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
     for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+        for (i, r) in a.cut_top(week_height).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
-            let q = r.center(36.0, 36.0);
+            let q = r.center(36.0, r.h.min(36.0));
             if on {
                 ui.p.fill(q, 12.0, c.accent);
             } else if d == today {
@@ -529,8 +542,33 @@ mod tests {
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
     }
     #[test]
+    fn home_opens_with_every_day_of_the_month() {
+        use smooth_core::date::Date;
+        let mut st = state();
+        let easel = Easel::new();
+        assert!(st.month);
+        st.cfg.general.week_starts_monday = true;
+        st.notes = notes(26);
+        for (date, rows) in [(Date::new(2026, 12, 29), 5), (Date::new(2026, 8, 14), 6), (Date::new(2027, 2, 1), 4)] {
+            st.day = date;
+            assert_eq!(weeks(&st), rows);
+            for h in [1080.0, 768.0, 540.0] {
+                let ctx = screen(h);
+                let out = easel.draw(&st, ctx, size(&st, ctx), draw);
+                let grid = out.leaves.unwrap();
+                for n in 1..=date.month_len() {
+                    let day = Date::new(date.y, date.m, n);
+                    assert!(out.spots.iter().any(|s| matches!(s.act, Act::Day(d) if d == day) && s.r.y >= grid.y + 56.0 && s.r.bottom() <= grid.bottom()));
+                }
+            }
+        }
+        st.month = false;
+        assert_eq!(weeks(&st), 1);
+    }
+    #[test]
     fn the_list_grows_with_what_waits_in_it() {
         let mut st = state();
+        st.month = false;
         let list = |st: &State, h: f32| parts(st, screen(h)).list.unwrap();
         let few = size(&st, screen(1080.0)).1;
         assert_eq!(list(&st, 1080.0), LIST);
