@@ -193,6 +193,7 @@ pub enum Act {
     EndProcess(u32),
     Window(isize),
     ShowDesktop,
+    OpenFolder(os::apps::UserFolder),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),

@@ -174,6 +174,13 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::OpenFolder(folder) => {
+                self.expect();
+                self.close(false);
+                util::thread("open folder", move || {
+                    util::open(&folder.target());
+                });
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 if matches!(self.panel(), Some(What::Windows(_))) {

@@ -3,10 +3,12 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
+use smooth_platform::apps::UserFolder;
 
 const PAD: f32 = 18.0;
 const COLS: usize = 6;
 const TILE: f32 = 92.0;
+const FOLDER_ROW: f32 = 54.0;
 pub const ROWS: usize = 7;
 const ROW: f32 = 50.0;
 /// The card next to the results: its picture, names and button, and a line for everything else that can be done.
@@ -37,10 +39,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
     }
     let pins = pinned(st).len().div_ceil(COLS).clamp(1, 3) as f32;
-    let recent = if st.cfg.search.recent { st.recent.len().min(6).div_ceil(2) as f32 } else { 0.0 };
-    // Pins, recent files and the beginning of all apps, so that it is clear there is more below.
+    // Pins, folders, recent files and the beginning of all apps.
     let apps = if listed(st).is_empty() { 0.0 } else { 34.0 + 2.4 * TILE };
-    let list = 30.0 + pins * TILE + if recent > 0.0 { 34.0 + recent * 48.0 } else { 0.0 } + apps;
+    let list = above_apps(st, pins) + apps;
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
@@ -55,10 +56,8 @@ pub fn draw(ui: &mut Ui) {
     }
     let mut foot = a.cut_bottom(40.0);
     a.cut_bottom(10.0);
-    let list = 30.0
-        + pinned(st).len().div_ceil(COLS).max(1) as f32 * TILE
-        + if recent(st) > 0 { 34.0 + recent(st).div_ceil(2) as f32 * 48.0 } else { 0.0 }
-        + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
+    let pins = pinned(st).len().div_ceil(COLS).max(1) as f32;
+    let list = above_apps(st, pins) + if listed(st).is_empty() { 0.0 } else { 34.0 + listed(st).len().div_ceil(COLS) as f32 * TILE };
     ui.out.body = Some((a, list));
 
     let me = foot.cut_left(260.0);
@@ -79,6 +78,11 @@ pub fn draw(ui: &mut Ui) {
         ui.icon_button(b.center(36.0, 36.0), gl, l, act).tip = Some(l.into());
     }
 }
+fn above_apps(st: &State, pin_rows: f32) -> f32 {
+    let rows = recent(st).div_ceil(2);
+    30.0 + pin_rows * TILE + FOLDER_ROW + if rows > 0 { 34.0 + rows as f32 * 48.0 } else { 0.0 }
+}
+
 fn recent(st: &State) -> usize {
     if st.cfg.search.recent {
         st.recent.len().min(6)
@@ -106,6 +110,16 @@ pub fn body(ui: &mut Ui) {
         for (id, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             tile(ui, r, id, &st.app_name(id));
         }
+    }
+    let folders = [(UserFolder::Desktop, g::SCREEN, tr("Desktop")), (UserFolder::Downloads, g::DOWNLOAD, tr("Downloads"))];
+    for ((folder, glyph, label), mut r) in folders.into_iter().zip(a.cut_top(FOLDER_ROW).inset(2.0, 6.0).columns(2, 10.0)) {
+        ui.p.fill(r, 13.0, c.card);
+        ui.spot(r, label, 13.0, Act::OpenFolder(folder)).detail = tr("Open folder").into();
+        r = r.inset(14.0, 0.0);
+        ui.p.icon(glyph, r.cut_left(20.0), 17.0, c.text);
+        r.cut_left(10.0);
+        ui.p.icon(g::RIGHT, r.cut_right(14.0), 11.0, c.dim);
+        ui.text(label, r, 13.0, 600, c.text);
     }
     if recent(st) > 0 {
         ui.text(tr("Recent"), a.cut_top(34.0).inset(6.0, 0.0), 13.0, 600, c.dim);
@@ -202,5 +216,48 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::tests::{screen, state, Easel};
+
+    #[test]
+    fn folders_follow_pins_even_when_recent_files_are_hidden() {
+        let easel = Easel::new();
+        let mut st = state();
+        st.cfg.search.all_apps = false;
+        st.recent = vec![("Example".into(), "example.txt".into())];
+        for (pins, recent, height) in [(0, false, 1080.0), (8, true, 1080.0), (24, true, 600.0)] {
+            st.cfg.bar.start_pins = Some((0..pins).map(|i| format!("app{i}")).collect());
+            st.cfg.search.recent = recent;
+            let ctx = screen(height);
+            let panel = size(&st, ctx);
+            assert!(panel.1 <= height - 24.0);
+            let (view, h) = easel.draw(&st, ctx, panel, draw).body.unwrap();
+            let out = easel.draw(&st, ctx, (view.w, h), body);
+            let shortcuts: Vec<_> = out.spots.iter().filter_map(|s| match s.act {
+                Act::OpenFolder(folder) => Some((folder, s.r)),
+                _ => None,
+            }).collect();
+            let [(UserFolder::Desktop, left), (UserFolder::Downloads, right)] = shortcuts.as_slice() else { panic!("missing folder buttons") };
+            assert_eq!(left.y, right.y);
+            assert!(left.right() < right.x && right.right() <= view.w);
+            assert!(out.spots.iter().filter(|s| matches!(s.act, Act::Launch(_))).all(|s| s.r.bottom() < left.y));
+            let file = out.spots.iter().find(|s| matches!(s.act, Act::Url(_)));
+            assert_eq!(file.is_some(), recent);
+            assert!(file.is_none_or(|s| s.r.y > left.bottom() && s.r.bottom() <= h));
+            assert!(left.bottom() <= h);
+        }
+    }
+
+    #[test]
+    fn folder_targets_are_windows_locations() {
+        for (folder, fallback) in [(UserFolder::Desktop, "shell:Desktop"), (UserFolder::Downloads, "shell:Downloads")] {
+            let path = folder.target();
+            assert!(path == fallback || std::path::Path::new(&path).is_absolute());
+        }
     }
 }

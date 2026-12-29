@@ -653,6 +653,24 @@ impl Drop for Source {
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserFolder {
+    Desktop,
+    Downloads,
+}
+
+impl UserFolder {
+    /// Resolve at click time so moved and redirected folders follow Windows settings.
+    pub fn target(self) -> String {
+        let (id, fallback) = match self {
+            Self::Desktop => (FOLDERID_Desktop, "shell:Desktop"),
+            Self::Downloads => (FOLDERID_Downloads, "shell:Downloads"),
+        };
+        known_dir(&id).and_then(|p| p.into_os_string().into_string().ok()).unwrap_or_else(|| fallback.into())
+    }
+}
+
 fn steam_dirs() -> Vec<PathBuf> {
     steam_libs().into_iter().map(|l| l.join("steamapps")).filter(|d| d.is_dir()).take(8).collect()
 }
