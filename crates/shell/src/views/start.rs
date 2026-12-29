@@ -32,6 +32,9 @@ fn searching(st: &State) -> bool {
 }
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.folder.is_some() {
+        return (640.0f32.min(ctx.w - 24.0), 640.0f32.min(ctx.h - 24.0));
+    }
     if searching(st) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
@@ -48,6 +51,9 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
+    if let Some(folder) = &st.folder {
+        return browser(ui, a, folder);
+    }
     let top = a.cut_top(48.0);
     ui.field(top, Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -101,6 +107,9 @@ fn tile(ui: &mut Ui, r: Rect, id: &str, name: &str) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if let Some(folder) = &st.folder {
+        return files(ui, a, folder);
+    }
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
     let pins = pinned(st);
     if pins.is_empty() {
@@ -142,6 +151,83 @@ pub fn body(ui: &mut Ui) {
         for (app, r) in row.iter().zip(a.cut_top(TILE).columns(COLS, 0.0)) {
             tile(ui, r, &app.id, &app.name);
         }
+    }
+}
+
+fn browser(ui: &mut Ui, mut a: Rect, folder: &crate::browse::Folder) {
+    let c = ui.c;
+    let mut header = a.cut_top(40.0);
+    ui.icon_button(header.cut_left(40.0), g::BACK, tr("Back"), Act::FolderBack).tip = Some(format!("{} (Esc)", tr("Back")));
+    ui.icon_button(header.cut_right(40.0), g::REFRESH, tr("Refresh"), Act::RefreshFolder).tip = Some(format!("{} (F5)", tr("Refresh")));
+    let (label, glyph) = match folder.root {
+        UserFolder::Desktop => (tr("Desktop"), g::SCREEN),
+        UserFolder::Downloads => (tr("Downloads"), g::DOWNLOAD),
+    };
+    header.cut_left(8.0);
+    ui.p.icon(glyph, header.cut_left(24.0), 18.0, c.accent);
+    header.cut_left(8.0);
+    let title = header.cut_left(ui.p.measure(label, 17.0, 600) + 6.0);
+    ui.text(label, title, 17.0, 600, c.text);
+    if let Some(path) = folder.trail.last() {
+        ui.spot(title, label, 8.0, Act::OpenFolder(folder.root)).tip = Some(label.into());
+        ui.p.icon(g::RIGHT, header.cut_left(24.0), 12.0, c.dim);
+        let name = std::path::Path::new(path).file_name().and_then(|s| s.to_str()).unwrap_or(path);
+        ui.text(name, header, 16.0, 600, c.text);
+    }
+    a.cut_top(12.0);
+    ui.field(a.cut_top(44.0), Field::Folder, tr("Search"), Some(g::SEARCH), 14.0);
+    a.cut_top(6.0);
+    match &folder.entries {
+        None => return ui.empty(a, g::REFRESH, tr("Refreshing…"), ""),
+        Some(Err(error)) => return ui.empty(a, g::FOLDER, tr("That did not work"), &error.to_string()),
+        Some(Ok(items)) if items.is_empty() => return ui.empty(a, g::FOLDER, tr("Nothing here yet"), ""),
+        _ if folder.count() == 0 => return ui.empty(a, g::SEARCH, tr("Nothing found"), ui.st.draft(Field::Folder)),
+        _ => {}
+    }
+    let mut line = a.cut_top(40.0).inset(8.0, 0.0);
+    if folder.pages() > 1 {
+        let next = line.cut_right(34.0).center(32.0, 32.0);
+        if folder.page + 1 < folder.pages() {
+            ui.icon_button(next, g::RIGHT, tr("Next"), Act::FolderPage(folder.page + 1));
+        }
+        ui.center(&format!("{} / {}", folder.page + 1, folder.pages()), line.cut_right(88.0), 12.0, 600, c.dim);
+        let prev = line.cut_right(34.0).center(32.0, 32.0);
+        if folder.page > 0 {
+            ui.icon_button(prev, g::LEFT, tr("Previous"), Act::FolderPage(folder.page - 1));
+        }
+    }
+    ui.text(&format!("{}  ·  {}", tr("All"), folder.count()), line, 13.0, 600, c.dim);
+    ui.out.body = Some((a, folder.rows().count() as f32 * ROW));
+}
+
+fn files(ui: &mut Ui, mut a: Rect, folder: &crate::browse::Folder) {
+    let c = ui.c;
+    for item in folder.rows() {
+        let row = a.cut_top(ROW).inset(2.0, 2.0);
+        let spot = ui.spot(row, &item.name, 12.0, item.action());
+        spot.tip = Some(item.path.clone());
+        spot.detail = if item.directory { tr("Folder") } else { tr("File") }.into();
+        let mut line = row.inset(14.0, 0.0);
+        let icon = line.cut_left(28.0).center(26.0, 26.0);
+        line.cut_left(12.0);
+        if item.directory {
+            ui.p.fill(row, 12.0, c.card);
+            ui.p.icon(g::FOLDER, icon, 21.0, c.warn);
+            ui.p.icon(g::RIGHT, line.cut_right(16.0), 12.0, c.dim);
+        } else {
+            spot.alt = Act::Open(What::Menu(Menu::File(item.path.clone())));
+            if ui.p.sees(icon) {
+                if let Some(bitmap) = ui.st.icon(&item.path) {
+                    ui.p.image_fit(&bitmap, icon, 1.0);
+                } else {
+                    ui.p.icon(g::FILE, icon, 20.0, c.dim);
+                }
+            }
+            let size = if item.size < 1024 { format!("{} B", item.size) } else { bytes(item.size) };
+            ui.right(&size, line.cut_right(90.0), 12.0, 400, c.dim);
+        }
+        line.cut_right(8.0);
+        ui.text(&item.name, line, 13.5, if item.directory { 600 } else { 400 }, c.text);
     }
 }
 
@@ -250,6 +336,38 @@ mod tests {
             assert_eq!(file.is_some(), recent);
             assert!(file.is_none_or(|s| s.r.y > left.bottom() && s.r.bottom() <= h));
             assert!(left.bottom() <= h);
+        }
+    }
+
+    #[test]
+    fn browsing_replaces_pins_with_local_files_and_keeps_back_available() {
+        use crate::browse::{Entry, Folder};
+        let easel = Easel::new();
+        let mut st = state();
+        let ctx = screen(600.0);
+        for root in [UserFolder::Desktop, UserFolder::Downloads] {
+            st.folder = Some(Folder::new(root));
+            let panel = size(&st, ctx);
+            assert!(panel.1 <= ctx.h - 24.0);
+            for result in [None, Some(Ok(vec![])), Some(Err(std::io::ErrorKind::PermissionDenied.into()))] {
+                st.folder.as_mut().unwrap().entries = result;
+                let out = easel.draw(&st, ctx, panel, draw);
+                assert!(out.body.is_none());
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::FolderBack)));
+                assert!(out.spots.iter().any(|s| matches!(s.act, Act::RefreshFolder)));
+            }
+            let folder = st.folder.as_mut().unwrap();
+            folder.trail.push(r"C:\Sample".into());
+            folder.loaded(Ok(["Music", "hello.txt"].into_iter().map(|name| Entry {
+                name: name.into(), path: format!(r"C:\Sample\{name}"), directory: name == "Music", size: 168, modified: 0,
+            }).collect()), "");
+            let chrome = easel.draw(&st, ctx, panel, draw);
+            assert!(chrome.spots.iter().any(|s| matches!(s.act, Act::OpenFolder(r) if r == root)));
+            let (viewport, h) = chrome.body.unwrap();
+            let out = easel.draw(&st, ctx, (viewport.w, h), body);
+            assert_eq!(out.spots.len(), 2);
+            assert!(matches!(&out.spots[0].act, Act::EnterFolder(p) if p.ends_with("Music")));
+            assert!(matches!(&out.spots[1].act, Act::Url(p) if p.ends_with("hello.txt")));
         }
     }
 

@@ -117,6 +117,7 @@ pub enum Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
+    Folder,
     Todo,
     Agenda,
     Timer,
@@ -194,6 +195,10 @@ pub enum Act {
     Window(isize),
     ShowDesktop,
     OpenFolder(os::apps::UserFolder),
+    EnterFolder(String),
+    FolderBack,
+    RefreshFolder,
+    FolderPage(usize),
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -484,6 +489,7 @@ pub struct State {
     pub desktops: std::collections::HashMap<isize, Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    pub folder: Option<crate::browse::Folder>,
     pub timer: Option<Timer>,
 
     // The interface itself.
@@ -630,6 +636,7 @@ impl State {
             desktops: Default::default(),
             wallpapers: vec![],
             recent: vec![],
+            folder: None,
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),

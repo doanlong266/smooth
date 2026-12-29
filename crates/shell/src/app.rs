@@ -1476,6 +1476,15 @@ impl App {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
             }
+            Msg::Folder(turn, result) => {
+                if jobs::FOLDER.counts(turn) {
+                    let query = st.draft(Field::Folder).to_owned();
+                    if let Some(folder) = &mut st.folder {
+                        folder.loaded(result, &query);
+                        self.dirty |= topic::SEARCH;
+                    }
+                }
+            }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
@@ -2194,6 +2203,7 @@ impl App {
         let _ = self.to.audio.send(audio::Cmd::Watch(watch));
         match w {
             What::Start => {
+                self.clear_folder();
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
@@ -2263,7 +2273,10 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         match p.what {
             What::Switcher => self.clear_switch(),
-            What::Start => self.theirs.closed(),
+            What::Start => {
+                self.clear_folder();
+                self.theirs.closed();
+            }
             What::Widget(Island::Scripts) => self.clear_lookup(),
             _ => {}
         }

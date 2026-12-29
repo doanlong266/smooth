@@ -174,12 +174,21 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
-            Act::OpenFolder(folder) => {
-                self.expect();
-                self.close(false);
-                util::thread("open folder", move || {
-                    util::open(&folder.target());
-                });
+            Act::OpenFolder(root) => self.browse(crate::browse::Folder::new(root)),
+            Act::EnterFolder(path) => {
+                if let Some(mut folder) = self.st.folder.take() {
+                    folder.trail.push(path);
+                    self.browse(folder);
+                }
+            }
+            Act::FolderBack => self.folder_back(),
+            Act::RefreshFolder => self.refresh_folder(),
+            Act::FolderPage(page) => {
+                if let Some(folder) = &mut self.st.folder {
+                    folder.page = page.min(folder.pages().saturating_sub(1));
+                    self.show_focus(None);
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
@@ -719,6 +728,13 @@ impl App {
             Field::Lookup => {
                 if let Some(item) = self.st.online.results.as_ref().and_then(|r| r.as_ref().ok()).and_then(|v| v.first()).cloned() {
                     self.choose_online(item, false);
+                }
+            }
+            Field::Folder => {
+                if !text.is_empty() {
+                    if let Some(act) = self.st.folder.as_ref().and_then(|folder| folder.rows().next()).map(|entry| entry.action()) {
+                        self.act(act, self.keyboard());
+                    }
                 }
             }
             Field::Search | Field::Filter | Field::Clips | Field::Find => {}

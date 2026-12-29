@@ -880,6 +880,7 @@ impl App {
     /// The field that has the caret when nothing else does.
     fn home_field(&self) -> Option<Field> {
         match self.panel()? {
+            What::Start if self.st.folder.is_some() => Some(Field::Folder),
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
             What::Widget(Island::Scripts) if self.st.online.current().is_some_and(|f| !f.paused) => Some(Field::Lookup),
@@ -1014,6 +1015,13 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
+            Field::Folder => {
+                let query = self.st.draft(f).to_owned();
+                if let Some(folder) = &mut self.st.folder {
+                    folder.filter(&query);
+                    self.dirty |= topic::SEARCH;
+                }
+            }
             Field::Lookup => self.lookup_changed(),
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
@@ -1035,9 +1043,23 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
+        let browsing = self.panel() == Some(&What::Start) && self.st.folder.is_some();
+        let searching = !browsing && self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_F5 if browsing && !menu => return self.refresh_folder(),
+            VK_ESCAPE if browsing => {
+                if self.st.draft(Field::Folder).is_empty() {
+                    self.folder_back();
+                } else {
+                    self.st.drafts.insert(Field::Folder, TextBox::default());
+                    self.show_focus(None);
+                    self.set_field(Some(Field::Folder));
+                    self.dirty |= topic::EDIT;
+                    self.edited(Field::Folder);
+                }
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find | Field::Lookup) => {

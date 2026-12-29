@@ -145,6 +145,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "start" => What::Start,
+        "start-files" => {
+            let mut folder = crate::browse::Folder::new(os::apps::UserFolder::Downloads);
+            let samples = [
+                ("Hình ảnh", None), ("Tài liệu", None),
+                ("Báo cáo tháng 12.xlsx", Some(102400)), ("Smooth-Win10-x64.zip", Some(9653718)),
+                ("Lịch làm việc.pdf", Some(442210)), ("Hình nền.png", Some(1822402)),
+                ("Ghi chú.txt", Some(317)), ("Bảng giá.xlsx", Some(71237)), ("Đơn hàng.pdf", Some(253311)),
+            ];
+            folder.loaded(Ok(samples.into_iter().map(|(name, size)| crate::browse::Entry {
+                name: name.into(), path: format!(r"C:\Sample\Downloads\{name}"),
+                directory: size.is_none(), size: size.unwrap_or_default(), modified: 0,
+            }).collect()), "");
+            st.folder = Some(folder);
+            What::Start
+        }
         "search" => {
             st.drafts.insert(Field::Search, TextBox::new("no"));
             st.field = Some(Field::Search);

@@ -163,6 +163,10 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Widget(I::Scripts) => ("scripts".into(), format!("{}:{}", st.online.active, st.draft(Field::Lookup))),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Start if st.folder.is_some() => {
+            let folder = st.folder.as_ref().unwrap();
+            ("start-folder".into(), format!("{:?}:{:?}:{}:{}", folder.root, folder.trail.last(), folder.page, st.draft(Field::Folder)))
+        }
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
